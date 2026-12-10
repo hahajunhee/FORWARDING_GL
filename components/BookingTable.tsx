@@ -637,9 +637,9 @@ function BookingEntriesEditor({ entries, onChange }: {
   return (
     <div className="space-y-1">
       {entries.map((entry, i) => (
-        <div key={i} className="flex items-center gap-1">
+        <div key={i} className="flex items-center gap-1 w-full">
           <input
-            className="w-24 border border-gray-200 rounded px-1.5 py-0.5 text-xs font-mono focus:outline-none focus:border-blue-400"
+            className="flex-1 min-w-[6rem] border border-gray-200 rounded px-1.5 py-0.5 text-xs font-mono focus:outline-none focus:border-blue-400"
             value={entry.no}
             onChange={e => handleChange(i, 'no', e.target.value)}
             placeholder="부킹번호"
@@ -1003,7 +1003,9 @@ function EditCell({ colKey, row, profiles, destinations, ports, carriers, custom
   // UPDATED ETD 변경 → 선사·양하항 규칙에 맞춰 ETA 자동 계산 (규칙 없으면 ETA 유지)
   const withEta = (updated: string | null): Partial<Booking> => {
     const eta = calcEta(updated, row.carrier, row.discharge_port, transitDays)
-    return eta ? { updated_etd: updated, eta } : { updated_etd: updated }
+    // 사람이 고친 값은 'manual'로 표시 (ETD 자동확인에서 받아온 값과 구분)
+    const base: Partial<Booking> = { updated_etd: updated, etd_source: 'manual' }
+    return eta ? { ...base, eta } : base
   }
   switch (colKey) {
     case 'seq_no':
@@ -1437,6 +1439,9 @@ export default function BookingTable({
   const [copyWithHeaders, _setCopyWithHeaders] = useState(false)
   const copyWithHeadersRef = useRef(false)
   const setCopyWithHeaders = (v: boolean) => { _setCopyWithHeaders(v); copyWithHeadersRef.current = v }
+  // 복사 직후 자동 해제 (1회성) — 핸들러가 ref만 쓰므로 ref로 노출
+  const setCopyWithHeadersRef = useRef(setCopyWithHeaders)
+  setCopyWithHeadersRef.current = setCopyWithHeaders
   const processedRef = useRef<Booking[]>([])
   const visualOrderRef = useRef<DisplayRow[]>([])
   const allColDefsRef = useRef(allColDefs)
@@ -1782,6 +1787,8 @@ export default function BookingTable({
       } else {
         navigator.clipboard.writeText(tsv).catch(() => {})
       }
+      // 열제목 포함은 1회성 — 복사하고 나면 자동으로 체크 해제
+      if (copyWithHeadersRef.current) setCopyWithHeadersRef.current(false)
     }
     window.addEventListener('keydown', handler, { capture: true })
     return () => window.removeEventListener('keydown', handler, { capture: true })

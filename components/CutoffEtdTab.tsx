@@ -173,6 +173,7 @@ export default function CutoffEtdTab({
     const v = raw ? (normalizeDateInput(raw) || null) : null
     const next: Partial<Booking> = { [editField]: v } as Partial<Booking>
     if (editField === 'updated_etd') {
+      next.etd_source = 'manual'   // 직접 입력한 값으로 표시
       const eta = calcEta(v, b.carrier, b.discharge_port, etaTransitDays)
       if (eta) next.eta = eta
     }

@@ -46,6 +46,7 @@ export default async function BookingsPage() {
     { data: etaTransitSetting },
     { data: railSetting },
     { data: capSimSetting },
+    { data: etdSrcRows },
   ] = await Promise.all([
     supabase
       .from('bookings')
@@ -77,6 +78,8 @@ export default async function BookingsPage() {
     supabase.from('global_settings').select('value').eq('key', 'eta_transit_days').single(),
     supabase.from('global_settings').select('value').eq('key', 'rail_dests').single(),
     supabase.from('global_settings').select('value').eq('key', 'capacity_sims').single(),
+    // UPDATED ETD 출처도 별도 조회 — 마이그레이션(v24) 미적용 시 무시
+    supabase.from('bookings').select('id, etd_source'),
   ])
 
   // seq_no·alloc_qty 병합 (컬럼 없거나 오류 시 무시)
@@ -96,6 +99,10 @@ export default async function BookingsPage() {
   for (const r of (ciRows || []) as { id: string; ci_qty: string | null; ci_dest: string | null; ci_vessel: string | null }[]) {
     ciMap.set(r.id, r)
   }
+  const etdSrcMap = new Map<string, string>()
+  for (const r of (etdSrcRows || []) as { id: string; etd_source: string | null }[]) {
+    if (r.etd_source) etdSrcMap.set(r.id, r.etd_source)
+  }
   const etdHistMap = new Map<string, Record<string, string>>()
   for (const r of (etdHistRows || []) as { id: string; etd_history: Record<string, string> | null }[]) {
     if (r.etd_history) etdHistMap.set(r.id, r.etd_history)
@@ -109,6 +116,7 @@ export default async function BookingsPage() {
     ci_dest: ciMap.get(b.id)?.ci_dest ?? null,
     ci_vessel: ciMap.get(b.id)?.ci_vessel ?? null,
     etd_history: etdHistMap.get(b.id) ?? null,
+    etd_source: etdSrcMap.get(b.id) ?? null,
   }))
 
   return (

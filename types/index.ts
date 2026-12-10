@@ -83,6 +83,7 @@ export interface Booking {
   ci_dest?: string | null   // CI_도착지
   ci_vessel?: string | null // CI_모선명
   etd_history?: Record<string, string> | null // 기준일별 ETD 스냅샷 (확보선복취합)
+  etd_source?: string | null  // UPDATED ETD 출처: 'manual'(직접 입력) 또는 터미널 코드
   remarks: string
   booking_entries: BookingEntry[] | null
   extra_data: Record<string, string> | null

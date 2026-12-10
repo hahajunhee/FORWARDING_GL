@@ -152,7 +152,8 @@ export default function EtdSyncTab({ bookings, profiles, currentUserId, currentP
     if (!window.confirm(`${targets.length}건의 UPDATED ETD를 터미널 스케줄 값으로 변경합니다. 진행할까요?`)) return
     setMsg(null)
     const edits = targets.map(v => {
-      const data: Record<string, unknown> = { updated_etd: v.newEtd }
+      // 어느 터미널에서 받아온 값인지 기록 (부킹장에서 직접 입력과 구분)
+      const data: Record<string, unknown> = { updated_etd: v.newEtd, etd_source: v.sel!.source }
       const eta = calcEta(v.newEtd, v.b.carrier, v.b.discharge_port, etaTransitDays)
       if (eta) data.eta = eta
       return { id: v.b.id, data }
