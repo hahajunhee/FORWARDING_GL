@@ -110,6 +110,28 @@ export async function bulkSaveBookings(
 
   const errors: Record<string, string> = {}
 
+  // 아직 마이그레이션하지 않은 새 컬럼(etd_source 등)이 섞여 있으면
+  // 그 컬럼만 빼고 다시 저장한다 — 마이그레이션 전에도 저장이 막히지 않도록.
+  const missingColumn = (msg: string): string | null => {
+    const m = msg.match(/Could not find the '([^']+)' column/)
+    return m && m[1] ? m[1] : null
+  }
+  const runWithFallback = async (
+    d: RowData,
+    run: (data: RowData) => Promise<{ error: { message: string } | null }>,
+  ): Promise<{ error: { message: string } | null }> => {
+    const body = { ...d }
+    for (let i = 0; i < 4; i++) {
+      if (Object.keys(body).length === 0) return { error: null }
+      const res = await run(body)
+      if (!res.error) return res
+      const col = missingColumn(res.error.message)
+      if (!col || !(col in body)) return res
+      delete body[col]
+    }
+    return { error: null }
+  }
+
   const normalize = (data: RowData): RowData => {
     const d = { ...data }
     if (d.forwarder_handler_id === '') d.forwarder_handler_id = null
@@ -141,7 +163,10 @@ export async function bulkSaveBookings(
         if (prevEtd !== newEtd) d.updated_etd_prev = prevEtd
       }
       if (Object.keys(d).length > 0) {
-        const { error } = await supabase.from('bookings').update(d).eq('id', id)
+        const { error } = await runWithFallback(d, async body => {
+          const r = await supabase.from('bookings').update(body).eq('id', id)
+          return { error: r.error }
+        })
         if (error) errors[id] = error.message
       }
       if (voyageValue !== undefined && !errors[id]) {
@@ -153,14 +178,18 @@ export async function bulkSaveBookings(
       const d = normalize(data)
       const voyageValue = 'voyage' in d ? (d.voyage as string) : undefined
       delete d.voyage
-      const { data: newRow, error } = await supabase
-        .from('bookings')
-        .insert({ ...d, created_by: user.id })
-        .select('id')
-        .single()
+      let newId: string | null = null
+      const { error } = await runWithFallback(d, async body => {
+        const r = await supabase.from('bookings')
+          .insert({ ...body, created_by: user.id })
+          .select('id')
+          .single()
+        newId = (r.data as { id: string } | null)?.id ?? null
+        return { error: r.error }
+      })
       if (error) { errors[tempId] = error.message; return }
-      if (voyageValue !== undefined && newRow?.id) {
-        const { error: ve } = await supabase.rpc('update_booking_voyage', { booking_id: newRow.id, new_voyage: voyageValue })
+      if (voyageValue !== undefined && newId) {
+        const { error: ve } = await supabase.rpc('update_booking_voyage', { booking_id: newId, new_voyage: voyageValue })
         if (ve) errors[tempId] = ve.message
       }
     }),
