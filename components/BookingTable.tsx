@@ -1208,6 +1208,8 @@ export default function BookingTable({
   const [etdFrom, _setEtdFrom] = useState('')
   const [etdTo, _setEtdTo] = useState('')
   const [docFilter, _setDocFilter] = useState(false)
+  // 통합 검색 — 모선명·부킹번호를 한 칸에서. 입력이 있으면 다른 필터는 모두 무시한다.
+  const [quickSearch, setQuickSearch] = useState('')
   const [mergeEnabled, _setMergeEnabled] = useState(true)
   const [activeCell, setActiveCell] = useState<{ id: string; col: string } | null>(null)
   // 더블클릭·편집 중인 행 하이라이트 (노란색) — 편집 종료 시 해제
@@ -1673,7 +1675,37 @@ export default function BookingTable({
     return () => window.removeEventListener('keydown', handler, { capture: true })
   }, [])
 
+  // 검색어 해석
+  //  · 쉼표/줄바꿈 = 여러 건을 따로 찾기 (하나라도 맞으면 표시)
+  //  · 한 건 안의 띄어쓰기 = 단어가 모두 들어있어야 함 ("MAERSK EMDEN"이 다른 MAERSK 선박을 끌고 오지 않도록)
+  const searchItems = useMemo(
+    () => quickSearch.split(/[,\n\t]+/).map(t => t.trim().toLowerCase()).filter(Boolean),
+    [quickSearch],
+  )
+  const searchWords = useMemo(
+    () => quickSearch.split(/[\s,]+/).map(t => t.trim().toLowerCase()).filter(Boolean),
+    [quickSearch],
+  )
+  const searchHay = (b: Booking): string => [
+    b.vessel_name || '',
+    b.booking_no || '',
+    ...(b.booking_entries || []).map(e => e.no || ''),
+  ].join(' ').toLowerCase()
+
   const processed = useMemo(() => {
+    // 검색 중에는 담당자·선사·기간·마감 등 다른 필터를 전부 건너뛴다
+    if (searchItems.length > 0) {
+      const hit = bookings.filter(b => {
+        const hay = searchHay(b)
+        return searchItems.some(item => item.split(/\s+/).every(w => hay.includes(w)))
+      })
+      if (hit.length > 0) return hit
+      // 쉼표 없이 띄어쓰기로만 여러 건을 붙여넣은 경우 — 단어별로 따로 찾아준다
+      return bookings.filter(b => {
+        const hay = searchHay(b)
+        return searchWords.some(w => hay.includes(w))
+      })
+    }
     let result = bookings.filter(b => {
       if (hideClosed && b.is_closed) return false
       if (viewMode === 'mine' && b.forwarder_handler_id !== currentUserId) return false
@@ -1740,7 +1772,8 @@ export default function BookingTable({
       })
     }
     return result
-  }, [bookings, viewMode, carrierFilter, handlerFilter, regionFilter, customersFilter, etdFrom, etdTo, docFilter, hideClosed, sorts, currentUserId, customColumns, reeferSeparate, destinationSortOrder])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookings, viewMode, carrierFilter, handlerFilter, regionFilter, customersFilter, etdFrom, etdTo, docFilter, hideClosed, sorts, currentUserId, customColumns, reeferSeparate, destinationSortOrder, searchItems, searchWords])
 
   // processedRef를 항상 최신 processed로 동기화
   useEffect(() => { processedRef.current = processed }, [processed])
@@ -2631,6 +2664,32 @@ export default function BookingTable({
             </button>
           </div>
           <div className="w-px h-6 bg-gray-200" />
+          {/* 통합 검색 — 모선명·부킹번호 아무거나, 여러 개는 띄어쓰기/쉼표로 구분 */}
+          <div className="relative">
+            <svg className="w-4 h-4 text-gray-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none"
+              fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" />
+            </svg>
+            <input
+              value={quickSearch}
+              onChange={e => setQuickSearch(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Escape') setQuickSearch('') }}
+              placeholder="모선명 · 부킹번호 검색"
+              title="모선명이든 부킹번호든 입력하면 다른 필터와 상관없이 전부 찾아줍니다. 여러 개는 띄어쓰기나 쉼표로 구분하세요."
+              className={`text-sm border rounded-lg pl-7 pr-7 py-1.5 w-52 focus:outline-none focus:ring-2 focus:ring-blue-500 ${
+                quickSearch ? 'border-blue-400 bg-blue-50 text-blue-900 font-medium' : 'border-gray-200 bg-white text-gray-700'
+              }`}
+            />
+            {quickSearch && (
+              <button onClick={() => setQuickSearch('')} title="검색 지우기"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 px-1">✕</button>
+            )}
+          </div>
+          {searchItems.length > 0 && (
+            <span className="text-xs bg-blue-600 text-white px-2 py-1 rounded-lg font-medium whitespace-nowrap">
+              검색 {processed.length}건 · 다른 필터 무시 중
+            </span>
+          )}
           <select value={carrierFilter} onChange={e => setCarrierFilter(e.target.value)}
             className="text-sm border border-gray-200 rounded-lg px-2 py-1.5 bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
             <option value="">선사 전체</option>
@@ -2677,8 +2736,8 @@ export default function BookingTable({
               <span className={`text-xs px-1.5 py-0.5 rounded-full font-bold ${docFilter ? 'bg-red-700 text-white' : 'bg-red-200 text-red-800'}`}>{d3Count}</span>
             </button>
           )}
-          {hasFilter && (
-            <button onClick={() => { setCarrierFilter(''); setHandlerFilter(''); setEtdFrom(''); setEtdTo(''); setDocFilter(false); setRegionFilter(''); setCustomersFilter('') }}
+          {(hasFilter || quickSearch) && (
+            <button onClick={() => { setCarrierFilter(''); setHandlerFilter(''); setEtdFrom(''); setEtdTo(''); setDocFilter(false); setRegionFilter(''); setCustomersFilter(''); setQuickSearch('') }}
               className="text-xs text-gray-400 hover:text-gray-600">✕ 초기화</button>
           )}
           <div className="ml-auto flex items-center gap-2">
@@ -3022,9 +3081,10 @@ export default function BookingTable({
                           d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                       </svg>
                       <p className="text-sm">
-                        {hasFilter || viewMode === 'mine' ? '필터 조건에 맞는 부킹이 없습니다' : '등록된 부킹이 없습니다'}
+                        {quickSearch ? '검색어와 맞는 모선명·부킹번호가 없습니다'
+                          : hasFilter || viewMode === 'mine' ? '필터 조건에 맞는 부킹이 없습니다' : '등록된 부킹이 없습니다'}
                       </p>
-                      {!hasFilter && viewMode === 'all' && (
+                      {!hasFilter && !quickSearch && viewMode === 'all' && (
                         <button onClick={() => { setEditMode(true); handleAddNewRow() }}
                           className="text-blue-600 text-sm hover:underline">첫 번째 부킹 등록하기 →</button>
                       )}
