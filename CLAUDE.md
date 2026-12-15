@@ -34,6 +34,7 @@ app/
     actions.ts            # 커스텀리스트·열정의·프로필·테이블스타일·서류마감템플릿 저장
   crawl/                  # SAP 크롤링 (실험적)
   api/crawl/              # 크롤링 API 라우트 (실험적)
+  api/daily-excel/        # 매일 1회 부킹장 엑셀 메일 발송 (Vercel Cron 전용)
 
 components/
   BookingPageLayout.tsx   # 사이드바 탭 레이아웃 (부킹장·서류마감·리퍼마감·스케줄)
@@ -49,6 +50,7 @@ lib/
   cookie-options.ts       # 인증 쿠키 보안 플래그 강제
   password.ts             # 비밀번호 복잡도 정책 (서버·클라이언트 공용)
   supabase-admin.ts       # Service Role 클라이언트 (RLS 우회 — 관리자 전용)
+  booking-excel.ts        # 부킹장 엑셀 생성 (화면 다운로드·메일 발송 공용)
   utils.ts                # 유틸 함수
 
 types/
@@ -82,6 +84,12 @@ NEXT_PUBLIC_SUPABASE_URL=         # Supabase 프로젝트 URL
 NEXT_PUBLIC_SUPABASE_ANON_KEY=    # Supabase anon key (브라우저 노출 가능)
 SUPABASE_SERVICE_ROLE_KEY=        # Supabase service role key (서버 전용!)
 VERCEL_TOKEN=                     # Vercel API 토큰 (배포 자동화용, 선택)
+
+# 매일 부킹장 엑셀 메일 발송 (Vercel 대시보드에도 동일하게 등록해야 동작)
+CRON_SECRET=                      # 크론 호출 인증용 비밀값
+GMAIL_USER=                       # 발신 Gmail 주소
+GMAIL_APP_PASSWORD=               # Gmail 앱 비밀번호 (16자리)
+DAILY_REPORT_TO=                  # 수신 주소 (쉼표로 여러 명, 기본 hahajunhee@glovis.net)
 ```
 
 ## 아키텍처 규칙
@@ -89,7 +97,8 @@ VERCEL_TOKEN=                     # Vercel API 토큰 (배포 자동화용, 선�
 ### CRITICAL — 반드시 지킬 것
 - **데이터 페칭·인증은 Server Component 또는 Server Action에서만.** Client Component에서 Supabase 직접 호출 금지.
   브라우저 클라이언트(`createBrowserClient`)는 사용하지 않는다 — 인증 쿠키에 HttpOnly를 걸 수 없어 XSS 토큰 탈취에 노출된다.
-- **`SUPABASE_SERVICE_ROLE_KEY`는 서버에서만.** `createAdminClient()`는 `app/admin/actions.ts`와 `app/actions/auth.ts`에서만 사용.
+- **`SUPABASE_SERVICE_ROLE_KEY`는 서버에서만.** `createAdminClient()`는 `app/admin/actions.ts`, `app/actions/auth.ts`,
+  `app/api/daily-excel/route.ts`(크론 — 로그인 세션이 없어 RLS 조회 불가)에서만 사용.
 - **`NEXT_PUBLIC_` 접두사 없는 키는 클라이언트 번들에 절대 포함 금지.**
 
 ### 코드 컨벤션
@@ -124,3 +133,6 @@ VERCEL_TOKEN=                     # Vercel API 토큰 (배포 자동화용, 선�
 - GitHub `main` 브랜치에 push하면 Vercel이 자동 빌드·배포
 - 환경변수는 Vercel 대시보드에서 별도 설정 필요
 - 빌드 명령: `next build` (Turbopack)
+- `vercel.json`의 `crons`로 매일 1회 `/api/daily-excel` 호출 (UTC 기준 — `0 22 * * 0-4` = 평일 07:00 KST)
+  - 크론은 **프로덕션 배포에서만** 실행되고, Hobby 플랜은 하루 1회·시각 오차 최대 1시간
+  - `middleware.ts`에서 이 경로만 인증 예외 (라우트 내부에서 `CRON_SECRET`으로 자체 인증)

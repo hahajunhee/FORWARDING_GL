@@ -3,6 +3,11 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { secureCookieOptions } from '@/lib/cookie-options'
 
 export async function middleware(request: NextRequest) {
+  // 크론 전용 API는 로그인 쿠키가 없다 — 라우트 안에서 CRON_SECRET으로 직접 인증하므로 통과시킨다
+  if (request.nextUrl.pathname.startsWith('/api/daily-excel')) {
+    return NextResponse.next({ request })
+  }
+
   let supabaseResponse = NextResponse.next({ request })
 
   const supabase = createServerClient(

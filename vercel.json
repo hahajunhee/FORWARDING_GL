@@ -1,3 +1,9 @@
 {
-  "framework": "nextjs"
+  "framework": "nextjs",
+  "crons": [
+    {
+      "path": "/api/daily-excel",
+      "schedule": "0 22 * * 0-4"
+    }
+  ]
 }

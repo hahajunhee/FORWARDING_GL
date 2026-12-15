@@ -12,12 +12,15 @@ import { DEFAULT_COLUMN_ORDER, DEFAULT_PINNED_COLUMNS, CARRIERS, MAJOR_PORTS, DE
 import { deleteBooking, saveColumnOrder, bulkSaveBookings, bulkDeleteBookings } from '@/app/bookings/actions'
 import type { TransitMap } from '@/lib/eta'
 import { calcEta } from '@/lib/eta'
+import {
+  WEEK1_START, getWeekNum, calcTotalQty, formatContainers, buildBookingWorkbook,
+} from '@/lib/booking-excel'
+// 다른 탭들이 BookingTable에서 가져다 쓰던 헬퍼 — 공용 모듈로 옮기고 여기서 재export
+export { getWeekNum, calcTotalQty, formatContainers }
 import { dayInfo } from '@/lib/holidays'
 import EtaTransitModal from './EtaTransitModal'
 
 // ── BLANK SAILING / 주차 헬퍼 ───────────────────────────────────
-const WEEK1_START = new Date('2025-12-29') // 1주차 기준일(월요일)
-
 interface BlankSailingRow {
   _blankSailing: true
   id: string
@@ -28,15 +31,6 @@ interface BlankSailingRow {
 }
 
 type DisplayRow = Booking | BlankSailingRow
-
-export function getWeekNum(d: string | null | undefined): number | null {
-  if (!d) return null
-  try {
-    const p = parseISO(d)
-    if (!isValid(p)) return null
-    return Math.floor(differenceInCalendarDays(p, WEEK1_START) / 7) + 1
-  } catch { return null }
-}
 
 // 리퍼 전용 행 판별: 컨테이너가 40RF/리퍼만 있으면 true
 function isReeferOnly(b: Booking): boolean {
@@ -207,19 +201,6 @@ function getEtdClass(d: string | null | undefined): string {
   } catch { return '' }
 }
 
-// 부킹수량 자동계산 (20ft = 0.5, 40ft = 1) — 날짜 조건 없음
-export function calcTotalQty(b: Partial<Booking>): number {
-  if (b.booking_entries && b.booking_entries.length > 0) {
-    return b.booking_entries.reduce((sum, e) => {
-      const mult = e.ctr_type.startsWith('20') ? 0.5 : 1
-      return sum + (e.ctr_qty || 0) * mult
-    }, 0)
-  }
-  const qty20 = (b.qty_20_normal || 0) + (b.qty_20_dg || 0) + (b.qty_20_reefer || 0)
-  const qty40 = (b.qty_40_normal || 0) + (b.qty_40_dg || 0) + (b.qty_40_reefer || 0)
-  return qty20 * 0.5 + qty40
-}
-
 // CI_수량(총합): CI_수량 셀에 들어있는 숫자(줄바꿈·'/' 구분)를 모두 합산
 export function calcCiQtyTotal(b: Partial<Booking>): number | null {
   const raw = (b.ci_qty || '').trim()
@@ -237,20 +218,6 @@ export function calcCiQtyTotal(b: Partial<Booking>): number | null {
 
 export function fmtQtyNum(n: number): string {
   return n % 1 === 0 ? String(n) : String(Number(n.toFixed(2)))
-}
-
-export function formatContainers(b: Partial<Booking>): string {
-  if (b.booking_entries && b.booking_entries.length > 0) {
-    return b.booking_entries.map(e => `${e.ctr_type}×${e.ctr_qty}`).join(' / ')
-  }
-  const parts: string[] = []
-  if (b.qty_20_normal) parts.push(`20일반×${b.qty_20_normal}`)
-  if (b.qty_20_dg) parts.push(`20DG×${b.qty_20_dg}`)
-  if (b.qty_20_reefer) parts.push(`20리퍼×${b.qty_20_reefer}`)
-  if (b.qty_40_normal) parts.push(`40일반×${b.qty_40_normal}`)
-  if (b.qty_40_dg) parts.push(`40DG×${b.qty_40_dg}`)
-  if (b.qty_40_reefer) parts.push(`40리퍼×${b.qty_40_reefer}`)
-  return parts.join(' ') || '-'
 }
 
 // 커스텀 열 라벨이 C/I 계열(CI, C/I, C.I 등)인지 판별
@@ -381,185 +348,9 @@ function buildSpanMaps(rows: MergeableRow[], mergeEnabled: boolean): Record<stri
   return maps
 }
 
-// 엑셀 다운로드 — 웹 화면과 동일한 컬럼 구성 + 셀 스타일
+// 엑셀 다운로드 — 생성 로직은 lib/booking-excel.ts (매일 메일 발송과 공용)
 function exportToExcel(rows: DisplayRow[], customColumns: ColumnDefinition[]) {
-  import('xlsx-js-style').then((mod) => {
-    const XLSX = (mod as unknown as { default: typeof import('xlsx-js-style') }).default ?? mod
-
-    // 컬럼 정의 — 웹 표시 순서와 일치 (DEFAULT_COLUMN_ORDER 기반)
-    type ColType = 'text' | 'number' | 'date' | 'qty'
-    type ColDef = { key: string; label: string; type: ColType; width?: number }
-    const cols: ColDef[] = [
-      { key: 'seq_no',               label: '고유번호',        type: 'number', width: 8 },
-      { key: 'booking_no',           label: '부킹번호',        type: 'text',   width: 18 },
-      { key: 'final_destination',    label: '최종도착지',      type: 'text',   width: 14 },
-      { key: 'discharge_port',       label: '양하항',          type: 'text',   width: 18 },
-      { key: 'carrier',              label: '담당선사',        type: 'text',   width: 12 },
-      { key: 'vessel_name',          label: '모선명',          type: 'text',   width: 16 },
-      { key: 'voyage',               label: 'VOYAGE',          type: 'text',   width: 10 },
-      { key: 'week_no',              label: '주차',            type: 'text',   width: 7 },
-      { key: 'secured_space',        label: '확보선복',        type: 'text',   width: 9 },
-      { key: 'mqc',                  label: 'MQC',             type: 'text',   width: 8 },
-      { key: 'customer_doc_handler', label: '고객사 서류',     type: 'text',   width: 12 },
-      { key: 'forwarder_handler',    label: '포워더 담당',     type: 'text',   width: 11 },
-      { key: 'handler_region',       label: '담당지역',        type: 'text',   width: 10 },
-      { key: 'handler_customers',    label: '담당고객사',      type: 'text',   width: 14 },
-      { key: 'doc_cutoff_date',      label: '서류마감',        type: 'date',   width: 12 },
-      { key: 'proforma_etd',         label: 'Proforma ETD',    type: 'date',   width: 13 },
-      { key: 'updated_etd',          label: 'Updated ETD',     type: 'date',   width: 13 },
-      { key: 'eta',                  label: 'ETA',             type: 'date',   width: 12 },
-      { key: 'containers',           label: '컨테이너',        type: 'text',   width: 22 },
-      { key: 'con_pickup_qty',       label: '컨픽업수량',      type: 'number', width: 10 },
-      { key: 'remarks',              label: '비고',            type: 'text',   width: 24 },
-      { key: 'is_closed',            label: '마감',            type: 'text',   width: 7 },
-      ...customColumns.map<ColDef>(cd => ({
-        key: `__custom_${cd.key}`,
-        label: cd.label,
-        type: cd.key === 'custom_mmgcysit' ? 'qty' : 'text',
-        width: cd.key === 'custom_mmgcysit' ? 10 : 14,
-      })),
-    ]
-
-    type CellValue = string | number | Date | null
-    const getValue = (r: DisplayRow, col: ColDef): CellValue => {
-      if ('_blankSailing' in r) {
-        if (col.key === 'final_destination') return r.final_destination
-        if (col.key === 'vessel_name') return 'BLANK SAILING'
-        if (col.key === 'week_no') return `W${r.weekNum}`
-        return ''
-      }
-      const b = r as Booking
-      const toDate = (d: string | null | undefined): Date | string => {
-        if (!d) return ''
-        try { const p = parseISO(d); return isValid(p) ? p : '' } catch { return '' }
-      }
-      switch (col.key) {
-        case 'seq_no':               return b.seq_no ?? ''
-        case 'booking_no':
-          return (b.booking_entries && b.booking_entries.length > 0)
-            ? b.booking_entries.map(e => e.no).filter(Boolean).join(' / ')
-            : (b.booking_no || '')
-        case 'final_destination':    return b.final_destination || ''
-        case 'discharge_port':       return b.discharge_port || ''
-        case 'carrier':              return b.carrier || ''
-        case 'vessel_name':          return b.vessel_name || ''
-        case 'voyage':               return b.voyage || ''
-        case 'week_no': {
-          // 엑셀에서는 "38주차 (9/14~9/20)"가 아니라 W38 형태로
-          const wn = getWeekNum(b.proforma_etd)
-          return wn !== null ? `W${wn}` : ''
-        }
-        case 'secured_space':        return b.secured_space || ''
-        case 'mqc':                  return b.mqc || ''
-        case 'customer_doc_handler': return b.customer_doc_handler || ''
-        case 'forwarder_handler':    return b.forwarder_handler?.name || ''
-        case 'handler_region':       return b.forwarder_handler?.region || ''
-        case 'handler_customers':    return b.forwarder_handler?.customers || ''
-        case 'doc_cutoff_date':      return toDate(b.doc_cutoff_date)
-        case 'proforma_etd':         return toDate(b.proforma_etd)
-        case 'updated_etd':          return toDate(b.updated_etd)
-        case 'eta':                  return toDate(b.eta)
-        case 'containers':           return formatContainers(b)
-        case 'con_pickup_qty': {
-          const q = b.con_pickup_qty || 0
-          return q > 0 ? q : ''
-        }
-        case 'remarks':              return b.remarks || ''
-        case 'is_closed':            return b.is_closed ? '마감' : ''
-        default: {
-          if (col.key.startsWith('__custom_')) {
-            const ckey = col.key.replace('__custom_', '')
-            // custom_mmgcysit는 웹과 동일하게 자동 계산 (extra_data 사용 안 함)
-            if (ckey === 'custom_mmgcysit') {
-              const q = calcTotalQty(b)
-              return q > 0 ? q : ''
-            }
-            const raw = (b.extra_data as Record<string, string> | null)?.[ckey] || ''
-            return raw
-          }
-          return ''
-        }
-      }
-    }
-
-    // AOA 데이터 빌드 (헤더 + 행)
-    const header = cols.map(c => c.label)
-    const dataRows = rows.map(r => cols.map(c => getValue(r, c)))
-    const aoa: CellValue[][] = [header, ...dataRows]
-    const ws = XLSX.utils.aoa_to_sheet(aoa, { cellDates: true, dateNF: 'yyyy-mm-dd' })
-
-    // 셀 스타일 정의
-    const border = {
-      top:    { style: 'thin', color: { rgb: 'D1D5DB' } },
-      bottom: { style: 'thin', color: { rgb: 'D1D5DB' } },
-      left:   { style: 'thin', color: { rgb: 'D1D5DB' } },
-      right:  { style: 'thin', color: { rgb: 'D1D5DB' } },
-    } as const
-    const headerStyle = {
-      font: { bold: true, color: { rgb: 'FFFFFF' }, sz: 11, name: '맑은 고딕' },
-      fill: { patternType: 'solid', fgColor: { rgb: '1E40AF' } },
-      alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
-      border: {
-        top:    { style: 'medium', color: { rgb: '1E3A8A' } },
-        bottom: { style: 'medium', color: { rgb: '1E3A8A' } },
-        left:   { style: 'thin',   color: { rgb: '3B82F6' } },
-        right:  { style: 'thin',   color: { rgb: '3B82F6' } },
-      },
-    }
-    const rowStyles = [
-      { fill: { patternType: 'solid', fgColor: { rgb: 'FFFFFF' } } },
-      { fill: { patternType: 'solid', fgColor: { rgb: 'F9FAFB' } } },
-    ]
-
-    // 헤더 행 스타일
-    for (let c = 0; c < cols.length; c++) {
-      const addr = XLSX.utils.encode_cell({ r: 0, c })
-      if (!ws[addr]) ws[addr] = { t: 's', v: header[c] }
-      ws[addr].s = headerStyle
-    }
-
-    // 데이터 행 스타일 + 숫자/날짜 포맷
-    for (let r = 0; r < dataRows.length; r++) {
-      const rowFill = rowStyles[r % 2].fill
-      for (let c = 0; c < cols.length; c++) {
-        const addr = XLSX.utils.encode_cell({ r: r + 1, c })
-        const col = cols[c]
-        if (!ws[addr]) continue
-        const baseStyle: Record<string, unknown> = {
-          font: { sz: 10, name: '맑은 고딕' },
-          fill: rowFill,
-          alignment: { vertical: 'center', wrapText: col.key === 'remarks' || col.key === 'containers' || col.key.startsWith('__custom_') },
-          border,
-        }
-        // 정렬: 숫자·날짜는 가운데, 텍스트는 좌측
-        if (col.type === 'number' || col.type === 'qty') {
-          ;(baseStyle.alignment as Record<string, unknown>).horizontal = 'center'
-          baseStyle.numFmt = '#,##0.##'
-        } else if (col.type === 'date') {
-          ;(baseStyle.alignment as Record<string, unknown>).horizontal = 'center'
-          baseStyle.numFmt = 'yyyy-mm-dd'
-        } else {
-          ;(baseStyle.alignment as Record<string, unknown>).horizontal = 'left'
-        }
-        // BLANK SAILING 강조
-        if ('_blankSailing' in rows[r] && col.key === 'vessel_name') {
-          baseStyle.font = { sz: 10, name: '맑은 고딕', bold: true, color: { rgb: 'D97706' } }
-          baseStyle.fill = { patternType: 'solid', fgColor: { rgb: 'FEF3C7' } }
-        }
-        ws[addr].s = baseStyle
-      }
-    }
-
-    // 열 너비
-    ws['!cols'] = cols.map(c => ({ wch: c.width ?? 12 }))
-    // 헤더 행 높이
-    ws['!rows'] = [{ hpt: 28 }]
-    // 첫 행 고정 (freeze pane)
-    ws['!freeze'] = { xSplit: 0, ySplit: 1 }
-    ws['!views'] = [{ state: 'frozen', xSplit: 0, ySplit: 1, topLeftCell: 'A2', activePane: 'bottomLeft' }]
-
-    const wb = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(wb, ws, '부킹목록')
+  buildBookingWorkbook(rows, customColumns).then(({ XLSX, wb }) => {
     XLSX.writeFile(wb, `부킹목록_${format(new Date(), 'yyyyMMdd')}.xlsx`, { cellStyles: true })
   })
 }
