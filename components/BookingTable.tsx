@@ -13,10 +13,11 @@ import { deleteBooking, saveColumnOrder, bulkSaveBookings, bulkDeleteBookings } 
 import type { TransitMap } from '@/lib/eta'
 import { calcEta } from '@/lib/eta'
 import {
-  WEEK1_START, getWeekNum, calcTotalQty, formatContainers, buildBookingWorkbook,
+  WEEK1_START, getWeekNum, getDisplayWeekNum, toDisplayWeek, absWeekFromDisplay,
+  calcTotalQty, formatContainers, buildBookingWorkbook,
 } from '@/lib/booking-excel'
 // 다른 탭들이 BookingTable에서 가져다 쓰던 헬퍼 — 공용 모듈로 옮기고 여기서 재export
-export { getWeekNum, calcTotalQty, formatContainers }
+export { getWeekNum, getDisplayWeekNum, toDisplayWeek, calcTotalQty, formatContainers }
 import { dayInfo } from '@/lib/holidays'
 import EtaTransitModal from './EtaTransitModal'
 
@@ -50,10 +51,11 @@ function hasReeferContainer(b: Booking): boolean {
   return (b.qty_20_reefer || 0) > 0 || (b.qty_40_reefer || 0) > 0
 }
 
+// 인자는 절대 주차, 표시는 그 해 기준 주차 (2027년이 되면 다시 1주차부터)
 export function getWeekLabel(weekNum: number): string {
   const start = addDays(WEEK1_START, (weekNum - 1) * 7)
   const end = addDays(start, 6)
-  return `${weekNum}주차 (${format(start, 'M/d')}~${format(end, 'M/d')})`
+  return `${toDisplayWeek(weekNum)}주차 (${format(start, 'M/d')}~${format(end, 'M/d')})`
 }
 
 export function getWeekStartDate(weekNum: number): string {
@@ -470,21 +472,40 @@ function BookingEntriesEditor({ entries, onChange }: {
 }
 
 // 날짜 입력 자동 변환: MMDD, MM/DD, YYYYMMDD → YYYY-MM-DD
+// 연도를 안 적은 입력(0123, 1/23)의 연도 추정 — 오늘과 가장 가까운 해를 고른다.
+//  · 2026년 12월에 "0123" → 2027-01-23 (2026년 1월은 11개월 전이라 멀다)
+//  · 2027년이 되면 "0403" → 2027-04-03
+// 부킹 날짜는 대개 앞날이므로 거리가 비슷하면 미래 쪽을 고른다 (FUTURE_BIAS일 만큼 양보).
+const FUTURE_BIAS = 60
+function guessYear(month: number, day: number, ref: Date = new Date()): number {
+  const y0 = ref.getFullYear()
+  let best = y0
+  let bestScore = Infinity
+  for (const y of [y0, y0 + 1, y0 - 1]) {
+    const delta = differenceInCalendarDays(new Date(y, month - 1, day), ref)
+    const score = Math.abs(delta) - (delta > 0 ? FUTURE_BIAS : 0)
+    if (score < bestScore) { bestScore = score; best = y }
+  }
+  return best
+}
+
 export function normalizeDateInput(v: string): string | null {
   if (!v) return null
   const t = v.trim()
-  // MM/DD or M/D → 올해 연도 적용
+  const withGuessedYear = (mm: string, dd: string): string => {
+    const m = Number(mm), d = Number(dd)
+    // 월·일이 말이 안 되면 추정하지 않고 올해로 둔다 (기존 동작)
+    const year = (m >= 1 && m <= 12 && d >= 1 && d <= 31)
+      ? guessYear(m, d)
+      : new Date().getFullYear()
+    return `${year}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`
+  }
+  // MM/DD or M/D
   const slashMatch = t.match(/^(\d{1,2})\/(\d{1,2})$/)
-  if (slashMatch) {
-    const year = new Date().getFullYear()
-    return `${year}-${slashMatch[1].padStart(2, '0')}-${slashMatch[2].padStart(2, '0')}`
-  }
+  if (slashMatch) return withGuessedYear(slashMatch[1], slashMatch[2])
   const digits = t.replace(/[^0-9]/g, '')
-  // MMDD (4자리 숫자) → 올해 YYYY-MM-DD
-  if (digits.length === 4) {
-    const year = new Date().getFullYear()
-    return `${year}-${digits.slice(0, 2)}-${digits.slice(2, 4)}`
-  }
+  // MMDD (4자리 숫자)
+  if (digits.length === 4) return withGuessedYear(digits.slice(0, 2), digits.slice(2, 4))
   // YYYYMMDD (8자리 숫자) → YYYY-MM-DD
   if (digits.length === 8) return `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6, 8)}`
   return t || null
@@ -1316,17 +1337,17 @@ export default function BookingTable({
       // RF분리 자동 활성화
       setReeferSeparate(true)
       // ETD 필터를 주차 범위에 맞게 설정
-      setEtdFrom(getWeekStartDate(blankWeekFrom))
-      setEtdTo(getWeekEndDate(blankWeekTo))
+      setEtdFrom(getWeekStartDate(absWeekFromDisplay(blankWeekFrom)))
+      setEtdTo(getWeekEndDate(absWeekFromDisplay(blankWeekTo)))
     }
   }
   const setBlankWeekFrom = (v: number) => {
     _setBlankWeekFrom(v); ls('bk_blankWeekFrom', String(v))
-    if (blankSailingMode) setEtdFrom(getWeekStartDate(v))
+    if (blankSailingMode) setEtdFrom(getWeekStartDate(absWeekFromDisplay(v)))
   }
   const setBlankWeekTo = (v: number) => {
     _setBlankWeekTo(v); ls('bk_blankWeekTo', String(v))
-    if (blankSailingMode) setEtdTo(getWeekEndDate(v))
+    if (blankSailingMode) setEtdTo(getWeekEndDate(absWeekFromDisplay(v)))
   }
   const setReeferSeparate = (v: boolean) => { _setReeferSeparate(v); ls('bk_reeferSeparate', String(v)) }
   const setSorts = (updater: SortItem[] | ((p: SortItem[]) => SortItem[])) => {
@@ -1800,8 +1821,9 @@ export default function BookingTable({
   // BLANK는 비RF 부킹 기준으로만 판단 (RF는 매주 안 나오므로 BLANK 대상 아님)
   const displayRows: DisplayRow[] = useMemo(() => {
     if (!blankSailingMode) return processed
-    const wFrom = blankWeekFrom
-    const wTo = blankWeekTo
+    // 입력칸에 적는 숫자는 화면에 보이는 주차 → 내부 비교용 절대 주차로 변환
+    const wFrom = absWeekFromDisplay(blankWeekFrom)
+    const wTo = absWeekFromDisplay(blankWeekTo)
     if (wFrom > wTo) return processed
 
     // 도착지별 그룹핑

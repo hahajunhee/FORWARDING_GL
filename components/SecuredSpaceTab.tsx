@@ -4,7 +4,7 @@ import { useState, useMemo, useRef, useEffect, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { format, parseISO, isValid, addDays } from 'date-fns'
 import type { Booking, Profile, ScheduleDestGroup } from '@/types'
-import { getWeekNum, getWeekStartDate, splitDests } from './BookingTable'
+import { getWeekNum, toDisplayWeek, getWeekStartDate, splitDests } from './BookingTable'
 import { saveEtdSnapshot, deleteEtdSnapshot, saveSecuredBases } from '@/app/bookings/actions'
 import { qtyOf, fmtKo, RF_DEST_RE, DestMappingModal, BlankWeekModal } from './ScheduleNewTab'
 
@@ -237,7 +237,7 @@ export default function SecuredSpaceTab({
       doc: fmtKo(b.doc_cutoff_date),
       eta: fmtKo(b.eta),
       mqc: '', secured: '', actual: '',
-      week: wn !== null ? `${wn}주차` : '',
+      week: wn !== null ? `${toDisplayWeek(wn)}주차` : '',
     },
     srcDest: b.final_destination || '',
     etdIso: weekIso,   // 출항기간 필터·정렬 모두 기준 날짜를 따른다
@@ -433,7 +433,7 @@ export default function SecuredSpaceTab({
           if (present.has(w)) continue
           const cells: Record<string, string> = {
             dest: '', carrier: '', vessel: 'BLANK SAILING', petd: '',
-            doc: '', eta: '', mqc: '', secured: '', actual: '', week: `${w}주차`,
+            doc: '', eta: '', mqc: '', secured: '', actual: '', week: `${toDisplayWeek(w)}주차`,
           }
           for (const k of snapKeys) cells[`snap_${k}`] = ''
           rows.push({

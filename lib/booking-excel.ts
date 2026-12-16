@@ -1,9 +1,15 @@
 // 부킹장 엑셀 생성 — 화면 다운로드(클라이언트)와 매일 메일 발송(서버)이 함께 쓰는 공용 모듈
 // 양쪽이 같은 코드를 쓰므로 엑셀 형식이 어긋나지 않는다.
-import { parseISO, isValid, differenceInCalendarDays } from 'date-fns'
+import { parseISO, isValid, differenceInCalendarDays, addDays, getISOWeek, startOfISOWeek } from 'date-fns'
 import type { Booking, ColumnDefinition } from '@/types'
 
-export const WEEK1_START = new Date('2025-12-29') // 1주차 기준일(월요일)
+export const WEEK1_START = new Date('2025-12-29') // 2026년 1주차 시작일(월요일)
+
+// ── 주차 두 가지 ────────────────────────────────────────────────
+//  · getWeekNum      : 내부 키용 "절대 주차" — 2026년 1주차부터 끊기지 않고 증가
+//                      (주차 범위 비교·그룹핑에 쓰므로 연도가 바뀌어도 연속이어야 한다)
+//  · getDisplayWeekNum / toDisplayWeek : 화면·엑셀에 보이는 주차 — ISO 기준으로 해마다 1주차로 돌아간다
+//                      (2027-01-04 → 54주차가 아니라 1주차)
 
 export function getWeekNum(d: string | null | undefined): number | null {
   if (!d) return null
@@ -12,6 +18,43 @@ export function getWeekNum(d: string | null | undefined): number | null {
     if (!isValid(p)) return null
     return Math.floor(differenceInCalendarDays(p, WEEK1_START) / 7) + 1
   } catch { return null }
+}
+
+// 화면 표시용 주차 (ISO 8601 — 1월 4일이 들어있는 주가 그 해의 1주차)
+export function getDisplayWeekNum(d: string | null | undefined): number | null {
+  if (!d) return null
+  try {
+    const p = parseISO(d)
+    if (!isValid(p)) return null
+    return getISOWeek(p)
+  } catch { return null }
+}
+
+// 절대 주차 → 표시 주차
+export function toDisplayWeek(seq: number): number {
+  return getISOWeek(addDays(WEEK1_START, (seq - 1) * 7))
+}
+
+// 해당 연도 ISO n주차의 시작일(월요일)
+function isoWeekStart(year: number, week: number): Date {
+  return addDays(startOfISOWeek(new Date(year, 0, 4)), (week - 1) * 7)
+}
+
+// 표시 주차 → 절대 주차. 연도를 안 적었으므로 오늘과 가장 가까운 해로 해석한다.
+// (2026년 12월에 "1주차"를 넣으면 2026년 1월이 아니라 2027년 1주차)
+export function absWeekFromDisplay(w: number, ref: Date = new Date()): number {
+  const y0 = ref.getFullYear()
+  const score = (d: Date) => {
+    const delta = differenceInCalendarDays(d, ref)
+    return Math.abs(delta) - (delta > 0 ? 60 : 0) // 거리가 비슷하면 앞날 우선
+  }
+  let best = isoWeekStart(y0, w)
+  let bestScore = score(best)
+  for (const y of [y0 + 1, y0 - 1]) {
+    const cand = isoWeekStart(y, w)
+    if (score(cand) < bestScore) { best = cand; bestScore = score(cand) }
+  }
+  return Math.floor(differenceInCalendarDays(best, WEEK1_START) / 7) + 1
 }
 
 // 부킹수량 자동계산 (20ft = 0.5, 40ft = 1)
@@ -92,7 +135,7 @@ function getValue(r: ExcelRow, col: ColDef): CellValue {
   if ('_blankSailing' in r) {
     if (col.key === 'final_destination') return r.final_destination
     if (col.key === 'vessel_name') return 'BLANK SAILING'
-    if (col.key === 'week_no') return `W${r.weekNum}`
+    if (col.key === 'week_no') return `W${toDisplayWeek(r.weekNum)}`
     return ''
   }
   const b = r as Booking
@@ -112,7 +155,7 @@ function getValue(r: ExcelRow, col: ColDef): CellValue {
     case 'vessel_name':          return b.vessel_name || ''
     case 'voyage':               return b.voyage || ''
     case 'week_no': {
-      const wn = getWeekNum(b.proforma_etd)
+      const wn = getDisplayWeekNum(b.proforma_etd)
       return wn !== null ? `W${wn}` : ''
     }
     case 'secured_space':        return b.secured_space || ''

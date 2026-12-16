@@ -4,7 +4,7 @@ import { useState, useMemo, useRef, useEffect, useTransition } from 'react'
 import { format, parseISO, isValid, addDays } from 'date-fns'
 import type { Booking, Profile, ScheduleDestGroup } from '@/types'
 import { saveScheduleDestGroups } from '@/app/bookings/actions'
-import { getWeekNum, getWeekStartDate, getWeekLabel, splitDests } from './BookingTable'
+import { getWeekNum, getDisplayWeekNum, getWeekStartDate, getWeekLabel, splitDests } from './BookingTable'
 import { saveScheduleBlankWeeks } from '@/app/bookings/actions'
 
 // ── 열 정의 (고객사 송부 양식과 동일 순서) ──────────────────────────
@@ -119,7 +119,7 @@ export default function ScheduleNewTab({
         doc: fmtKo(b.doc_cutoff_date),
         eta: fmtKo(b.eta),
         qty: '',
-        week: getWeekNum(b.proforma_etd) !== null ? `${getWeekNum(b.proforma_etd)}주차` : '',
+        week: getDisplayWeekNum(b.proforma_etd) !== null ? `${getDisplayWeekNum(b.proforma_etd)}주차` : '',
       },
       srcDest: b.final_destination || '',
       etdIso: b.proforma_etd || '',
