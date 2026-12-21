@@ -1229,7 +1229,7 @@ export default function BookingTable({
   const [etdFrom, _setEtdFrom] = useState('')
   const [etdTo, _setEtdTo] = useState('')
   const [docFilter, _setDocFilter] = useState(false)
-  // UPDATED ETD − 서류마감일 간격이 기준일 이상인 행만 보기 (마감일이 ETD에 비해 너무 이른 건 점검용)
+  // UPDATED ETD − 서류마감일 간격이 기준일 이하인 행만 보기 (마감일이 ETD에 바싹 붙은 건 점검용)
   const [gapFilter, _setGapFilter] = useState(false)
   const [gapDays, _setGapDays] = useState(5)
   // 통합 검색 — 모선명·부킹번호를 한 칸에서. 입력이 있으면 다른 필터는 모두 무시한다.
@@ -1757,7 +1757,7 @@ export default function BookingTable({
       if (etdTo && etd && etd > etdTo) return false
       if (gapFilter) {
         const g = etdGapDays(b)
-        if (g === null || g < gapDays) return false
+        if (g === null || g > gapDays) return false
       }
       if (docFilter) {
         if (!b.doc_cutoff_date) return false
@@ -2317,7 +2317,7 @@ export default function BookingTable({
   }).length, [bookings])
 
   const gapCount = useMemo(
-    () => bookings.filter(b => { const g = etdGapDays(b); return g !== null && g >= gapDays }).length,
+    () => bookings.filter(b => { const g = etdGapDays(b); return g !== null && g <= gapDays }).length,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [bookings, gapDays],
   )
@@ -2781,19 +2781,19 @@ export default function BookingTable({
             gapFilter ? 'bg-violet-600 text-white border-violet-600' : 'bg-violet-50 text-violet-700 border-violet-200'
           }`}>
             <label className="flex items-center gap-1.5 cursor-pointer font-medium"
-              title="UPDATED ETD에서 서류마감일을 뺀 간격이 기준일 이상인 행만 봅니다. (둘 중 하나라도 비어 있으면 제외)">
+              title="UPDATED ETD에서 서류마감일을 뺀 간격이 기준일 이하인 행만 봅니다. (둘 중 하나라도 비어 있으면 제외)">
               <input type="checkbox" checked={gapFilter} onChange={e => setGapFilter(e.target.checked)}
                 className="w-3.5 h-3.5 accent-violet-600" />
               ETD-마감 간격
             </label>
             <input type="number" min={0} max={99} value={gapDays}
               onChange={e => setGapDays(Math.max(0, Math.min(99, Number(e.target.value) || 0)))}
-              title="기준일 (이 값 이상 벌어진 행만 표시)"
+              title="기준일 (이 값 이하로 붙은 행만 표시)"
               className={`w-11 text-center border rounded px-1 py-0.5 text-xs focus:outline-none focus:ring-1 ${
                 gapFilter ? 'border-violet-300 bg-white text-violet-900 focus:ring-violet-300'
                           : 'border-violet-200 bg-white text-violet-800 focus:ring-violet-400'
               }`} />
-            <span className={gapFilter ? 'text-violet-100' : 'text-violet-500'}>일 이상</span>
+            <span className={gapFilter ? 'text-violet-100' : 'text-violet-500'}>일 이하</span>
             <span className={`text-xs px-1.5 py-0.5 rounded-full font-bold ${
               gapFilter ? 'bg-violet-800 text-white' : 'bg-violet-200 text-violet-800'
             }`}>{gapCount}</span>
