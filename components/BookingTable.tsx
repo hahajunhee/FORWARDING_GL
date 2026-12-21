@@ -1229,6 +1229,9 @@ export default function BookingTable({
   const [etdFrom, _setEtdFrom] = useState('')
   const [etdTo, _setEtdTo] = useState('')
   const [docFilter, _setDocFilter] = useState(false)
+  // UPDATED ETD − 서류마감일 간격이 기준일 이상인 행만 보기 (마감일이 ETD에 비해 너무 이른 건 점검용)
+  const [gapFilter, _setGapFilter] = useState(false)
+  const [gapDays, _setGapDays] = useState(5)
   // 통합 검색 — 모선명·부킹번호를 한 칸에서. 입력이 있으면 다른 필터는 모두 무시한다.
   const [quickSearch, setQuickSearch] = useState('')
   const [mergeEnabled, _setMergeEnabled] = useState(true)
@@ -1292,6 +1295,9 @@ export default function BookingTable({
       if (localStorage.getItem('bk_reeferSeparate') === 'true') _setReeferSeparate(true)
       if (localStorage.getItem('bk_hideClosed') === 'true') _setHideClosed(true)
       if (localStorage.getItem('bk_docFilter') === 'true') _setDocFilter(true)
+      if (localStorage.getItem('bk_gapFilter') === 'true') _setGapFilter(true)
+      const gd = localStorage.getItem('bk_gapDays')
+      if (gd !== null && gd !== '' && !Number.isNaN(Number(gd))) _setGapDays(Number(gd))
       const storedSorts = localStorage.getItem('bk_sorts')
       if (storedSorts) _setSorts(JSON.parse(storedSorts))
       const storedWidths = localStorage.getItem('bk_col_widths')
@@ -1307,6 +1313,8 @@ export default function BookingTable({
   const setHandlerFilter = (v: string) => { _setHandlerFilter(v); ls('bk_handlerFilter', v) }
   const setEtdFrom = (v: string) => { _setEtdFrom(v); ls('bk_etdFrom', v) }
   const setEtdTo = (v: string) => { _setEtdTo(v); ls('bk_etdTo', v) }
+  const setGapFilter = (v: boolean) => { _setGapFilter(v); ls('bk_gapFilter', String(v)) }
+  const setGapDays = (v: number) => { _setGapDays(v); ls('bk_gapDays', String(v)) }
   const setDocFilter = (updater: boolean | ((p: boolean) => boolean)) => {
     _setDocFilter(prev => {
       const next = typeof updater === 'function' ? updater(prev) : updater
@@ -1713,6 +1721,15 @@ export default function BookingTable({
     ...(b.booking_entries || []).map(e => e.no || ''),
   ].join(' ').toLowerCase()
 
+  // UPDATED ETD − 서류마감일 (일). 둘 중 하나라도 없으면 null
+  const etdGapDays = (b: Booking): number | null => {
+    if (!b.updated_etd || !b.doc_cutoff_date) return null
+    try {
+      const d = differenceInCalendarDays(parseISO(b.updated_etd), parseISO(b.doc_cutoff_date))
+      return Number.isNaN(d) ? null : d
+    } catch { return null }
+  }
+
   const processed = useMemo(() => {
     // 검색 중에는 담당자·선사·기간·마감 등 다른 필터를 전부 건너뛴다
     if (searchItems.length > 0) {
@@ -1738,6 +1755,10 @@ export default function BookingTable({
       const etd = b.proforma_etd
       if (etdFrom && etd && etd < etdFrom) return false
       if (etdTo && etd && etd > etdTo) return false
+      if (gapFilter) {
+        const g = etdGapDays(b)
+        if (g === null || g < gapDays) return false
+      }
       if (docFilter) {
         if (!b.doc_cutoff_date) return false
         try {
@@ -1794,7 +1815,7 @@ export default function BookingTable({
     }
     return result
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookings, viewMode, carrierFilter, handlerFilter, regionFilter, customersFilter, etdFrom, etdTo, docFilter, hideClosed, sorts, currentUserId, customColumns, reeferSeparate, destinationSortOrder, searchItems, searchWords])
+  }, [bookings, viewMode, carrierFilter, handlerFilter, regionFilter, customersFilter, etdFrom, etdTo, docFilter, hideClosed, sorts, currentUserId, customColumns, reeferSeparate, destinationSortOrder, searchItems, searchWords, gapFilter, gapDays])
 
   // processedRef를 항상 최신 processed로 동기화
   useEffect(() => { processedRef.current = processed }, [processed])
@@ -2158,7 +2179,7 @@ export default function BookingTable({
   // 고객사 옵션: 관리자 설정 목록
   const customerOptions = customerList
 
-  const hasFilter = !!(carrierFilter || handlerFilter || regionFilter || customersFilter || etdFrom || etdTo || docFilter)
+  const hasFilter = !!(carrierFilter || handlerFilter || regionFilter || customersFilter || etdFrom || etdTo || docFilter || gapFilter)
   const numCols = colsToRender.length + 2 // +1 체크박스 +1 관리
 
   const handleBulkDelete = async () => {
@@ -2294,6 +2315,12 @@ export default function BookingTable({
       return diff >= 0 && diff <= 3
     } catch { return false }
   }).length, [bookings])
+
+  const gapCount = useMemo(
+    () => bookings.filter(b => { const g = etdGapDays(b); return g !== null && g >= gapDays }).length,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [bookings, gapDays],
+  )
 
   // ── 행 렌더링 ─────────────────────────────────────────────────────
 
@@ -2749,6 +2776,28 @@ export default function BookingTable({
             <input type="date" value={etdTo} onChange={e => setEtdTo(e.target.value)}
               className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
           </div>
+          {/* UPDATED ETD − 서류마감 간격 점검 */}
+          <div className={`flex items-center gap-1 text-xs px-2 py-1 rounded-lg border transition-colors ${
+            gapFilter ? 'bg-violet-600 text-white border-violet-600' : 'bg-violet-50 text-violet-700 border-violet-200'
+          }`}>
+            <label className="flex items-center gap-1.5 cursor-pointer font-medium"
+              title="UPDATED ETD에서 서류마감일을 뺀 간격이 기준일 이상인 행만 봅니다. (둘 중 하나라도 비어 있으면 제외)">
+              <input type="checkbox" checked={gapFilter} onChange={e => setGapFilter(e.target.checked)}
+                className="w-3.5 h-3.5 accent-violet-600" />
+              ETD-마감 간격
+            </label>
+            <input type="number" min={0} max={99} value={gapDays}
+              onChange={e => setGapDays(Math.max(0, Math.min(99, Number(e.target.value) || 0)))}
+              title="기준일 (이 값 이상 벌어진 행만 표시)"
+              className={`w-11 text-center border rounded px-1 py-0.5 text-xs focus:outline-none focus:ring-1 ${
+                gapFilter ? 'border-violet-300 bg-white text-violet-900 focus:ring-violet-300'
+                          : 'border-violet-200 bg-white text-violet-800 focus:ring-violet-400'
+              }`} />
+            <span className={gapFilter ? 'text-violet-100' : 'text-violet-500'}>일 이상</span>
+            <span className={`text-xs px-1.5 py-0.5 rounded-full font-bold ${
+              gapFilter ? 'bg-violet-800 text-white' : 'bg-violet-200 text-violet-800'
+            }`}>{gapCount}</span>
+          </div>
           {d3Count > 0 && (
             <button onClick={() => setDocFilter(v => !v)}
               className={`flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg font-medium border transition-colors ${
@@ -2759,7 +2808,7 @@ export default function BookingTable({
             </button>
           )}
           {(hasFilter || quickSearch) && (
-            <button onClick={() => { setCarrierFilter(''); setHandlerFilter(''); setEtdFrom(''); setEtdTo(''); setDocFilter(false); setRegionFilter(''); setCustomersFilter(''); setQuickSearch('') }}
+            <button onClick={() => { setCarrierFilter(''); setHandlerFilter(''); setEtdFrom(''); setEtdTo(''); setDocFilter(false); setRegionFilter(''); setCustomersFilter(''); setQuickSearch(''); setGapFilter(false) }}
               className="text-xs text-gray-400 hover:text-gray-600">✕ 초기화</button>
           )}
           <div className="ml-auto flex items-center gap-2">
